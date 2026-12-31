@@ -186,14 +186,12 @@ See [deploy/compose.yaml](deploy/compose.yaml), [deploy/roindex.container](deplo
 
 ---
 
-## Architecture Overview
+## Documentation
 
-- `internal/walker/` — read-only directory traversal and `Source` protocol interface (`internal/walker/ftp/` for FTP).
-- `internal/mount/` — mount verification via `/proc/self/mountinfo` and sentinel files.
-- `internal/scan/` — listing-hash diff, deletion guards, stall watchdog, and scheduler.
-- `internal/store/` — persistence connectors (`sqlite`, `postgres`) and connector registry (`open`).
-- `internal/search/` — pluggable `SearchEngine` interface, `Ranker` hook, and `sqlsearch` adapter.
-- `internal/api/` — authenticated HTTP API with keyset pagination and root scoping.
-- `internal/web/` — minimal embedded search UI (defaults to filename-only `scope=name`).
+Read the guides at [https://cyno-benzene.github.io/roindex/](https://cyno-benzene.github.io/roindex/) (source in [docs/](docs/index.md)).
 
-Read the plain-language guides in [docs/](docs/index.md).
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.
