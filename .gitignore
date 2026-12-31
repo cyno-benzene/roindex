@@ -1,0 +1,7 @@
+/roindex
+/roindex.exe
+*.db
+*.db-wal
+*.db-shm
+dump/
+.kilo/

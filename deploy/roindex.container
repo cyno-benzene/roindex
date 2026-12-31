@@ -1,0 +1,34 @@
+# Podman Quadlet unit. Copy to /etc/containers/systemd/roindex.container
+# (or ~/.config/containers/systemd/ for rootless), then:
+#   systemctl daemon-reload && systemctl enable --now roindex
+[Unit]
+Description=roindex file metadata indexer and lookup API
+After=network-online.target remote-fs.target
+Wants=remote-fs.target
+
+[Container]
+Image=localhost/roindex:latest
+Exec=--config /etc/roindex/config.yaml serve
+ReadOnly=true
+SecurityLabelDisable=true
+# Bind all interfaces inside the container so PublishPort forwarding works.
+Environment=ROINDEX_API_LISTEN=0.0.0.0:8080
+PublishPort=127.0.0.1:8080:8080
+Volume=/etc/roindex/config.yaml:/etc/roindex/config.yaml:ro
+# Named volumes are auto-initialized for container UID 10001:10001.
+# If using a host bind mount here instead, chown it to 10001:10001.
+Volume=roindex-data.volume:/var/lib/roindex
+# Add one Volume line per host CIFS mount.
+# Paths match deploy/config.example.yaml; if you change the target, update config.yaml too.
+Volume=/mnt/finance:/mnt/finance:ro,rslave
+Volume=/mnt/archive:/mnt/archive:ro,rslave
+# Optional Podman secret for PostgreSQL DSN:
+# Secret=roi_db_dsn,type=mount,target=/run/secrets/db_dsn
+# Environment=ROINDEX_DATABASE_DSN_FILE=/run/secrets/db_dsn
+
+[Service]
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target default.target

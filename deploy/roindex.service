@@ -1,0 +1,24 @@
+# Copy to /etc/systemd/system/roindex.service.
+# Create user: useradd -r -s /sbin/nologin -d /var/lib/roindex roindex
+[Unit]
+Description=roindex file metadata indexer and lookup API
+After=network-online.target remote-fs.target
+Wants=remote-fs.target
+
+[Service]
+Type=simple
+User=roindex
+Group=roindex
+StateDirectory=roindex
+StateDirectoryMode=0700
+EnvironmentFile=-/etc/roindex/env
+ExecStart=/usr/local/bin/roindex --config /etc/roindex/config.yaml serve
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

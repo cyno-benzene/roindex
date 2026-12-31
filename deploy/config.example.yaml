@@ -1,0 +1,57 @@
+# Example roindex configuration.
+# Precedence: CLI flags > ROINDEX_* env vars > this file > defaults.
+# Unknown keys are rejected on startup.
+
+# Unique name for this host/VM (defaults to hostname).
+agent: vm-01
+
+database:
+  # Single-node SQLite (must live on local disk, never on CIFS):
+  dsn: sqlite:///var/lib/roindex/index.db
+  # Central PostgreSQL (shared by multiple VMs running `agent` and one `api`):
+  # dsn: postgres://roindex@db.internal:5432/roindex?sslmode=verify-full
+  # dsn_file: /run/secrets/db_dsn   # or ROINDEX_DATABASE_DSN_FILE
+  # schema: roindex              # optional PostgreSQL schema
+
+api:
+  listen: 127.0.0.1:8080
+  # tls_cert: /etc/roindex/tls.crt
+  # tls_key: /etc/roindex/tls.key
+
+scan:
+  concurrency: 8          # directory-listing workers per root
+  max_concurrency: 32     # cap across all roots on this host
+  interval: 6h            # default rescan interval
+  max_delete_ratio: 0.30  # hold removals if more than 30% would vanish
+  min_delete_rows: 1000   # ratio guard applies only above this count
+  retention: 720h         # purge soft-deleted rows after 30 days
+  stall_timeout: 5m       # mark scan stalled if mount stops answering
+
+# Every mount under `roots` is crawled, change-tracked and searchable through
+# the same API. One failing or unmounted root does not affect the others.
+roots:
+  - name: finance
+    path: /mnt/finance
+    require_fstype: [cifs, smb3]
+    require_source: //fileserver/finance
+    # sentinel: .roindex-mounted
+    exclude:
+      - "**/~$*"
+      - "**/.snapshot/**"
+    interval: 1h
+
+  - name: archive
+    path: /mnt/archive
+    require_fstype: [cifs, smb3]
+    require_source: //fileserver/archive
+    exclude:
+      - "**/.snapshot/**"
+    interval: 12h
+
+  # Local/real block filesystem examples (check exact fstype via /proc/self/mountinfo or `findmnt`):
+  # - ext4 / xfs / btrfs:   require_fstype: [ext4],   require_source: /dev/nvme0n1p4
+  # - NTFS (ntfs-3g/FUSE):  require_fstype: [fuseblk], require_source: /dev/nvme0n1p6
+  # - NTFS (kernel ntfs3):  require_fstype: [ntfs3],  require_source: /dev/nvme0n1p6
+  # - NFS:                  require_fstype: [nfs, nfs4], require_source: server:/export
+  # Common Windows/NTFS excludes:
+  #   exclude: ["**/$Recycle.Bin/**", "**/System Volume Information/**"]

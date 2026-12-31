@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+FROM docker.io/library/golang:alpine AS build
+ENV GOTOOLCHAIN=auto
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd/ cmd/
+COPY internal/ internal/
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/roindex ./cmd/roindex
+
+FROM docker.io/library/alpine:3.21
+RUN addgroup -S -g 10001 roindex && adduser -S -u 10001 -G roindex roindex \
+    && mkdir -p /var/lib/roindex /etc/roindex /data \
+    && chown roindex:roindex /var/lib/roindex
+COPY --from=build /out/roindex /usr/local/bin/roindex
+USER 10001:10001
+EXPOSE 8080
+VOLUME ["/var/lib/roindex"]
+ENTRYPOINT ["/usr/local/bin/roindex"]
+CMD ["--config", "/etc/roindex/config.yaml", "serve"]

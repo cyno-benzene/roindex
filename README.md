@@ -1,0 +1,144 @@
+# roindex — Fast Read-Only File Metadata Indexer & Search API (Go)
+
+**roindex** is a lightweight, read-only file metadata indexer, change tracker, and authenticated search API written in Go. It indexes local drives, NTFS/ext4/XFS/Btrfs mounts, CIFS/SMB/NFS network shares, and FTP servers without ever opening your file contents.
+
+It ships as a single static binary (`CGO_ENABLED=0`) and a hardened container image, with **SQLite** built in as the zero-dependency default database and **PostgreSQL** supported for multi-machine deployments. An optional minimal web search UI can be enabled with `--web-host` and `--port`.
+
+- **Documentation (GitHub Pages):** [https://cyno-benzene.github.io/roindex/](https://cyno-benzene.github.io/roindex/)
+- **Source:** [https://github.com/cyno-benzene/roindex](https://github.com/cyno-benzene/roindex)
+
+---
+
+## Key Features
+
+- **Strictly read-only walking:** lists directories and reads attributes only. File contents are never opened.
+- **Multi-protocol support:** indexes local filesystems (`ext4`, `xfs`, `btrfs`, `ntfs3`, `fuseblk`), network shares (`cifs`, `smb3`, `nfs`, `nfs4`), and remote FTP servers (`ftp://`, `MLSD` with `LIST` fallback).
+- **Zero-write unchanged rescans:** hashes each directory listing so unchanged folders perform zero database writes.
+- **Safety guards against index wipes:** verifies mount filesystem type and source (`/proc/self/mountinfo`), supports sentinel files, preserves unreadable subtrees, and holds mass deletions (>30% by default) until confirmed with `--accept-deletes`.
+- **Pluggable search & storage:** decoupled `SearchEngine` (`name`, `path`, or `both` scope + pluggable `Ranker` hook) and a connector registry (`sqlite://` default, `postgres://` central).
+- **Authenticated HTTP API & optional Web UI:** Bearer API keys (`roi_<id>_<secret>`, SHA-256 hashed at rest), per-root scoping, keyset pagination, Prometheus metrics, and a built-in zero-dependency search UI.
+
+---
+
+## Installation & Build
+
+Requires Go 1.26+ (no C compiler needed because SQLite is pure Go):
+
+```bash
+go build -o roindex ./cmd/roindex
+# Cross-compile static Linux binaries:
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o roindex-linux-amd64 ./cmd/roindex
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o roindex-linux-arm64 ./cmd/roindex
+```
+
+---
+
+## Quick Start (SQLite, Local or Network Mount)
+
+1. Copy [deploy/config.example.yaml](deploy/config.example.yaml) to `/etc/roindex/config.yaml` (or `roindex.yaml` on Windows) and configure your `roots`.
+2. Validate config, mounts, and database (also runs migrations automatically):
+
+```bash
+roindex --config /etc/roindex/config.yaml config check
+```
+
+3. Run a dry-run walk, then build the initial index:
+
+```bash
+roindex --config /etc/roindex/config.yaml scan --dry-run
+roindex --config /etc/roindex/config.yaml scan
+```
+
+4. Create an API key (shown once):
+
+```bash
+roindex --config /etc/roindex/config.yaml apikey create --label "ops" --role read
+# Restrict a key to specific roots:
+roindex --config /etc/roindex/config.yaml apikey create --label "media" --role read --roots photos
+```
+
+5. Start the API server (with optional rescan `--interval` and embedded Web UI):
+
+```bash
+roindex --config /etc/roindex/config.yaml serve --interval 1h --web-host localhost --port 8081
+```
+
+6. Query from the CLI or HTTP API:
+
+```bash
+roindex --config /etc/roindex/config.yaml search --scope name quarterly
+curl -H "Authorization: Bearer roi_..." \
+  "http://127.0.0.1:8080/api/v1/search?q=quarterly&scope=name&ext=pdf&limit=25"
+```
+
+---
+
+## Configuration & Flags
+
+Global flags work before or after the subcommand:
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `--config` | `/etc/roindex/config.yaml` | Path to YAML config file |
+| `--dsn` | from config / `sqlite:///var/lib/roindex/index.db` | Override database DSN (`sqlite://` or `postgres://`) |
+| `--listen` | `127.0.0.1:8080` | Override HTTP API listen address |
+| `--interval` | from config / `6h` | Override rescan schedule interval across all roots |
+| `--web-host` | `false` | Enable minimal embedded Web UI (`false`, `localhost`, `0.0.0.0`) |
+| `--port` | `8081` | Port for the embedded Web UI |
+
+Environment variables use the `ROINDEX_*` prefix (e.g. `ROINDEX_DATABASE_DSN`, `ROINDEX_DATABASE_DSN_FILE`, `ROINDEX_API_LISTEN`, `ROINDEX_SCAN_INTERVAL`).
+
+---
+
+## HTTP API Endpoints
+
+| Endpoint | Role | Purpose |
+|---|---|---|
+| `GET /api/v1/search` | read | Search (`q`, `scope`, `name`, `path_prefix`, `ext`, `type`, `root`, `agent`, `min_size`, `max_size`, `modified_after`, `modified_before`, `include_deleted`, `sort`, `limit`, `cursor`, `count`) |
+| `GET /api/v1/files/{id}` | read | Fetch one file record by ID |
+| `GET /api/v1/roots` | read | List indexed roots and last successful scan timestamp |
+| `GET /api/v1/scans` | read | Recent scan history and counts |
+| `POST /api/v1/roots/{id}/scan` | admin | Queue an on-demand scan for the owning agent |
+| `GET /healthz`, `/readyz` | none | Liveness and readiness probes |
+| `GET /metrics` | admin | Prometheus metrics (`roindex_*`) |
+
+---
+
+## Benchmarks (Linux amd64, SQLite)
+
+| Target | Protocol / FS | Concurrency | Dirs | Files | Time | Rate |
+|---|---|---:|---:|---:|---:|---:|
+| Local repository (`ext4`) | Local disk | 4 | 23 | 42 | 4 ms | 9,903/s |
+| NTFS subtree (`Python314`) | `fuseblk` | 4 | 550 | 5,440 | 445 ms | 12,225/s |
+| NTFS subtree (unchanged rescan) | `fuseblk` | 4 | 550 | 5,440 | 189 ms | 28,851/s |
+| NTFS root (`max_depth: 3`) | `fuseblk` | 8 | 30,566 | 155,891 | 18.08 s | 8,623/s |
+| Android phone (gentle pass, `max_depth: 2`) | FTP (`MLSD`) | 1 | 82 | 3,155 | 9.70 s | 325/s |
+| Android phone (`max_depth: 3`) | FTP (`MLSD`) | 2 | 116 | 3,195 | 6.88 s | 464/s |
+
+Combined SQLite database size (with FTS5 trigram indexes): **124 MB**. See [docs/benchmarks.md](docs/benchmarks.md) for details.
+
+---
+
+## Container / Podman Deployment
+
+Build and run with Podman (mounts stay on the host and are bind-mounted `:ro,rslave`):
+
+```bash
+podman build -f deploy/Containerfile -t localhost/roindex:latest .
+```
+
+See [deploy/compose.yaml](deploy/compose.yaml), [deploy/roindex.container](deploy/roindex.container) (Podman Quadlet), and [deploy/roindex.service](deploy/roindex.service) (systemd).
+
+---
+
+## Architecture Overview
+
+- `internal/walker/` — read-only directory traversal and `Source` protocol interface (`internal/walker/ftp/` for FTP).
+- `internal/mount/` — mount verification via `/proc/self/mountinfo` and sentinel files.
+- `internal/scan/` — listing-hash diff, deletion guards, stall watchdog, and scheduler.
+- `internal/store/` — persistence connectors (`sqlite`, `postgres`) and connector registry (`open`).
+- `internal/search/` — pluggable `SearchEngine` interface, `Ranker` hook, and `sqlsearch` adapter.
+- `internal/api/` — authenticated HTTP API with keyset pagination and root scoping.
+- `internal/web/` — minimal embedded search UI (defaults to filename-only `scope=name`).
+
+Read the plain-language guides in [docs/](docs/index.md).
