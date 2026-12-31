@@ -1,6 +1,6 @@
 # roindex — Fast Read-Only File Metadata Indexer & Search API (Go)
 
-**roindex** is a lightweight, read-only file metadata indexer, change tracker, and authenticated search API written in Go. It indexes local drives, NTFS/ext4/XFS/Btrfs mounts, CIFS/SMB/NFS network shares, and FTP servers without ever opening your file contents.
+**roindex** (**r**ead-**o**nly **index**) is a lightweight, read-only file metadata indexer, change tracker, and authenticated search API written in Go. It indexes local drives, NTFS/ext4/XFS/Btrfs mounts, CIFS/SMB/NFS network shares, and FTP servers without ever opening your file contents.
 
 It ships as a single static binary (`CGO_ENABLED=0`) and a hardened container image, with **SQLite** built in as the zero-dependency default database and **PostgreSQL** supported for multi-machine deployments. An optional minimal web search UI can be enabled with `--web-host` and `--port`.
 
