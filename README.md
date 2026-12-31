@@ -73,6 +73,61 @@ curl -H "Authorization: Bearer roi_..." \
 
 ---
 
+## Writing `config.yaml`
+
+`roindex` reads settings with precedence: **CLI flags → `ROINDEX_*` env vars → YAML file → defaults**. Unknown YAML keys are rejected on startup.
+
+```yaml
+agent: host-01                              # Unique name for this machine (defaults to hostname)
+
+database:
+  dsn: sqlite:///var/lib/roindex/index.db   # Or postgres://roindex@db.internal:5432/roindex
+  # dsn_file: /run/secrets/db_dsn           # Optional secret file (or ROINDEX_DATABASE_DSN_FILE)
+  # schema: roindex                         # Optional PostgreSQL schema
+
+api:
+  listen: 127.0.0.1:8080                    # Use 0.0.0.0:8080 inside containers (ROINDEX_API_LISTEN)
+  # tls_cert: /etc/roindex/tls.crt
+  # tls_key: /etc/roindex/tls.key
+
+scan:
+  concurrency: 8                            # Parallel directory-listing workers per root
+  max_concurrency: 32                       # Cap across all roots on this host
+  interval: 6h                              # Default rescan interval (override with --interval)
+  max_delete_ratio: 0.30                    # Hold removals if >30% would vanish
+  min_delete_rows: 1000                     # Ratio guard applies only above this count
+  retention: 720h                           # Purge soft-deleted rows after 30 days
+  stall_timeout: 5m                         # Mark scan stalled if mount stops answering
+
+roots:
+  # Local disk (ext4 / xfs / btrfs) or NTFS mount (fuseblk for ntfs-3g, ntfs3 for kernel driver):
+  - name: projects
+    path: /home/you/Projects
+    require_fstype: [ext4]
+    require_source: /dev/nvme0n1p4
+    exclude: ["**/.git/**"]
+
+  # CIFS/SMB network share:
+  - name: finance
+    path: /mnt/finance
+    require_fstype: [cifs, smb3]
+    require_source: //fileserver/finance
+    # sentinel: .roindex-mounted            # Optional marker file inside root
+    exclude: ["**/~$*", "**/.snapshot/**"]
+    interval: 1h
+
+  # Remote FTP server (read-only MLSD with LIST fallback):
+  - name: phone
+    path: ftp://your-phone.local:2221/
+    max_depth: 3
+    concurrency: 1
+```
+
+Key notes:
+- Keep SQLite database files on local disk and **outside** every scanned root (`roindex` rejects configs that place the DB inside a root).
+- Use `findmnt <path>` or `cat /proc/self/mountinfo` on Linux to get exact `require_fstype` and `require_source` values (`ntfs-3g` reports `fuseblk`).
+- See [deploy/config.example.yaml](deploy/config.example.yaml) for the full template.
+
 ## Configuration & Flags
 
 Global flags work before or after the subcommand:

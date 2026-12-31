@@ -36,6 +36,46 @@ roindex --config config.yaml --dsn postgres://roindex@db.internal:5432/roindex a
 roindex --config config.yaml --dsn postgres://roindex@db.internal:5432/roindex api --web-host localhost --port 8081
 ```
 
+### Writing `config.yaml`
+Your `config.yaml` file tells roindex where to store its catalog and which folders to watch. Unknown field names stop startup so typos never slip by.
+
+* **`agent`** — A short name for this computer (defaults to the machine name).
+* **`database.dsn`** — Where the catalog lives (`sqlite:///path/to/index.db` or `postgres://user@host/db`). Keep SQLite files on a local disk, never inside a watched folder.
+* **`api.listen`** — The address and port for search requests (defaults to `127.0.0.1:8080`).
+* **`scan`** — Shared rules like `concurrency` (parallel workers), `interval` (repeat timer), and `max_delete_ratio` (safety limit that pauses big deletions).
+* **`roots`** — One entry per folder, drive, or FTP address with a unique `name` and `path`.
+
+A minimal **local drive** config looks like this:
+
+```yaml
+database:
+  dsn: sqlite:///var/lib/roindex/index.db
+roots:
+  - name: projects
+    path: /home/you/Projects
+    require_fstype: [ext4]
+```
+
+Add a **network share** (CIFS/SMB) or **NTFS drive** by matching its system name and source:
+
+```yaml
+roots:
+  - name: finance
+    path: /mnt/finance
+    require_fstype: [cifs, smb3]
+    require_source: //fileserver/finance
+```
+
+Add an **FTP server** (like a phone over Wi-Fi) with `ftp://` and a gentle worker count:
+
+```yaml
+roots:
+  - name: phone
+    path: ftp://your-phone.local:2221/
+    max_depth: 3
+    concurrency: 1
+```
+
 ### 4. Common Questions & Troubleshooting
 * **Windows or network mounts (NTFS/CIFS) fail the check:** Check the exact drive type reported by your system and update `require_fstype` and `require_source` in your config file.
 * **The browser page says the port collides:** Pick a different number for `--port` so it does not match your `--listen` API address (by default `127.0.0.1:8080`).
