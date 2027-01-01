@@ -4,7 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"roindex/internal/store"
 )
 
 func TestSplitGlobalFlags(t *testing.T) {
@@ -70,6 +74,39 @@ func TestResolveWebAddr(t *testing.T) {
 	}
 	if _, err := resolveWebAddr("127.0.0.1", 8080, "127.0.0.1:8080"); err == nil {
 		t.Fatal("expected error for API/web address collision")
+	}
+}
+
+func TestFormatScanProgress(t *testing.T) {
+	counts := store.Counts{Dirs: 50, Files: 100, Errors: 2, Skipped: 3}
+	line := formatScanProgress("media", counts, 10*time.Second, 100)
+	for _, want := range []string{`root="media"`, "dirs=50", "files=100", "errors=2", "skipped=3", "ETA=~10s"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("progress line %q does not contain %q", line, want)
+		}
+	}
+
+	line = formatScanProgress("media", counts, 10*time.Second, 0)
+	if !strings.Contains(line, "ETA=unknown (no previous scan estimate)") {
+		t.Fatalf("first-scan ETA should be unknown, got %q", line)
+	}
+
+	line = formatScanProgress("media", store.Counts{}, 0, 100)
+	if !strings.Contains(line, "ETA=calculating (previous scan: 100 dirs)") {
+		t.Fatalf("ETA should wait for throughput data, got %q", line)
+	}
+}
+
+func TestSafeTargetPathRedactsFTPCredentials(t *testing.T) {
+	got := safeTargetPath("ftp://user:secret@example.test/share?token=private#fragment")
+	if strings.Contains(got, "secret") || strings.Contains(got, "private") || strings.Contains(got, "user") {
+		t.Fatalf("target leaked URL credentials: %q", got)
+	}
+	if got != "ftp://redacted@example.test/share" {
+		t.Fatalf("unexpected sanitized target %q", got)
+	}
+	if got := safeTargetPath("/mnt/media"); got != "/mnt/media" {
+		t.Fatalf("local path changed: %q", got)
 	}
 }
 

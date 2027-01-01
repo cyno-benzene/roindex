@@ -28,6 +28,7 @@ import (
 type Options struct {
 	DryRun        bool
 	AcceptDeletes bool
+	Progress      func(store.Counts)
 }
 
 // Scanner coordinates scans for one agent.
@@ -106,7 +107,7 @@ func (s *Scanner) Run(ctx context.Context, r config.Root, opts Options) (store.S
 
 	matcher := walker.Matcher{Patterns: r.Exclude, MaxDepth: r.MaxDepth}
 	if opts.DryRun {
-		return s.dryRun(ctx, r, matcher, &tracked)
+		return s.dryRun(ctx, r, matcher, &tracked, opts.Progress)
 	}
 
 	root, err := s.store.EnsureRoot(ctx, s.agent, r.Name, r.Path)
@@ -124,6 +125,9 @@ func (s *Scanner) Run(ctx context.Context, r config.Root, opts Options) (store.S
 
 	finish := func(status, msg string) (store.Scan, error) {
 		res.Status, res.Error, res.Finished = status, msg, time.Now().Unix()
+		if opts.Progress != nil {
+			opts.Progress(res.Counts)
+		}
 		if uerr := s.store.UpdateScan(context.Background(), scanID, status, res.Counts, msg, true); uerr != nil {
 			s.log.Error("update scan failed", "root", r.Name, "err", uerr)
 		}
@@ -205,6 +209,9 @@ func (s *Scanner) Run(ctx context.Context, r config.Root, opts Options) (store.S
 		}
 		res.Added += delta.Added
 		res.Updated += delta.Updated
+		if opts.Progress != nil {
+			opts.Progress(res.Counts)
+		}
 		stagedFiles = append(stagedFiles, delta.Files...)
 		stagedDirs = append(stagedDirs, delta.Dirs...)
 		stagedHashes = append(stagedHashes, delta.Hashes...)
@@ -233,6 +240,10 @@ func (s *Scanner) Run(ctx context.Context, r config.Root, opts Options) (store.S
 					walkCancel()
 					return finish(store.StatusFailed, "root directory unreadable: "+firstErr)
 				}
+			}
+			res.Skipped = w.Skipped.Load()
+			if opts.Progress != nil {
+				opts.Progress(res.Counts)
 			}
 			hash := listingHash(d.Entries)
 			st := dirs[d.Rel]
@@ -361,7 +372,7 @@ walked:
 	return finish(status, firstErr)
 }
 
-func (s *Scanner) dryRun(ctx context.Context, r config.Root, matcher walker.Matcher, tracked *bool) (store.Scan, error) {
+func (s *Scanner) dryRun(ctx context.Context, r config.Root, matcher walker.Matcher, tracked *bool, progress func(store.Counts)) (store.Scan, error) {
 	res := store.Scan{Root: r.Name, Agent: s.agent, Started: time.Now().Unix()}
 	if _, err := mount.Verify(r); err != nil {
 		res.Status, res.Error = store.StatusFailed, err.Error()
@@ -406,12 +417,19 @@ func (s *Scanner) dryRun(ctx context.Context, r config.Root, matcher walker.Matc
 				res.Error = d.Rel + ": " + d.Err.Error()
 			}
 		}
+		res.Skipped = w.Skipped.Load()
+		if progress != nil {
+			progress(res.Counts)
+		}
 	}
 	res.Skipped = w.Skipped.Load()
 	res.Finished = time.Now().Unix()
 	res.Status = store.StatusSuccess
 	if res.Errors > 0 {
 		res.Status = store.StatusPartial
+	}
+	if progress != nil {
+		progress(res.Counts)
 	}
 	return res, nil
 }

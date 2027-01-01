@@ -11,11 +11,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -165,7 +167,7 @@ commands:
   serve                        run scheduler, scanner and HTTP API (and optional web UI)
   agent                        run scheduler and scanner only (central PostgreSQL)
   api                          run HTTP API only (and optional web UI; central PostgreSQL)
-  scan [root]                  one-shot scan (--dry-run, --accept-deletes)
+  scan [root]                  one-shot scan (--dry-run, --accept-deletes, --verbose)
   search [flags] [terms...]    query the index
   apikey create|list|revoke    manage API keys
   config check                 validate configuration, mounts and database
@@ -246,6 +248,8 @@ func cmdScan(ctx context.Context, cfg *config.Config, log *slog.Logger, args []s
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "walk and report counts without writing to the database")
 	fs.BoolVar(&opts.AcceptDeletes, "accept-deletes", false, "apply removals even if they trip a delete guard")
 	fs.IntVar(&conc, "concurrency", 0, "override per-root concurrency")
+	var verbose bool
+	fs.BoolVar(&verbose, "verbose", false, "show scan targets, settings and live progress")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -280,7 +284,60 @@ func cmdScan(ctx context.Context, cfg *config.Config, log *slog.Logger, args []s
 			r.Concurrency = conc
 		}
 		t0 := time.Now()
-		res, err := sc.Run(ctx, r, opts)
+		var res store.Scan
+		var err error
+		estimateDirs := int64(0)
+		if verbose {
+			if s != nil {
+				estimateDirs, err = previousScanDirs(ctx, s, cfg.Agent, r.Name)
+				if err != nil {
+					return fmt.Errorf("read previous scan for root %q: %w", r.Name, err)
+				}
+			}
+			mode := "apply"
+			if opts.DryRun {
+				mode = "dry-run"
+			}
+			oneFileSystem := r.OneFileSystem == nil || *r.OneFileSystem
+			fmt.Fprintf(os.Stderr, "scan starting root=%q target=%q mode=%s concurrency=%d max_depth=%d exclude=%q require_fstype=%q one_file_system=%t previous_dirs=%d\n",
+				r.Name, safeTargetPath(r.Path), mode, r.Concurrency, r.MaxDepth, r.Exclude, r.RequireFSType, oneFileSystem, estimateDirs)
+			fmt.Fprintln(os.Stderr, formatScanProgress(r.Name, store.Counts{}, time.Since(t0), estimateDirs))
+
+			var mu sync.Mutex
+			var current store.Counts
+			progressOpts := opts
+			progressOpts.Progress = func(counts store.Counts) {
+				mu.Lock()
+				current = counts
+				mu.Unlock()
+			}
+			type scanRunResult struct {
+				scan store.Scan
+				err  error
+			}
+			done := make(chan scanRunResult, 1)
+			go func() {
+				scanRes, runErr := sc.Run(ctx, r, progressOpts)
+				done <- scanRunResult{scan: scanRes, err: runErr}
+			}()
+			ticker := time.NewTicker(time.Second)
+		scanLoop:
+			for {
+				select {
+				case <-ticker.C:
+					mu.Lock()
+					counts := current
+					mu.Unlock()
+					fmt.Fprintln(os.Stderr, formatScanProgress(r.Name, counts, time.Since(t0), estimateDirs))
+				case result := <-done:
+					ticker.Stop()
+					res, err = result.scan, result.err
+					break scanLoop
+				}
+			}
+		} else {
+			res, err = sc.Run(ctx, r, opts)
+		}
 		dt := time.Since(t0).Round(time.Millisecond)
 		rate := float64(res.Files) / max(0.001, time.Since(t0).Seconds())
 		fmt.Printf("root=%s status=%s dirs=%d files=%d added=%d updated=%d removed=%d excluded=%d held=%d errors=%d skipped=%d duration=%s rate=%.0f/s\n",
@@ -293,6 +350,63 @@ func cmdScan(ctx context.Context, cfg *config.Config, log *slog.Logger, args []s
 		}
 	}
 	return firstErr
+}
+
+func previousScanDirs(ctx context.Context, s *store.Store, agent, rootName string) (int64, error) {
+	roots, err := s.Roots(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, root := range roots {
+		if root.Agent != agent || root.Name != rootName {
+			continue
+		}
+		scans, err := s.Scans(ctx, []int64{root.ID}, 20)
+		if err != nil {
+			return 0, err
+		}
+		for _, previous := range scans {
+			switch previous.Status {
+			case store.StatusSuccess, store.StatusPartial, store.StatusHeld:
+				if previous.Dirs > 0 {
+					return previous.Dirs, nil
+				}
+			}
+		}
+		return 0, nil
+	}
+	return 0, nil
+}
+
+func formatScanProgress(root string, counts store.Counts, elapsed time.Duration, estimateDirs int64) string {
+	seconds := max(elapsed.Seconds(), 0.001)
+	dirsPerSecond := float64(counts.Dirs) / seconds
+	filesPerSecond := float64(counts.Files) / seconds
+	eta := "unknown (no previous scan estimate)"
+	switch {
+	case estimateDirs > 0 && counts.Dirs >= estimateDirs:
+		eta = "unknown (past previous scan estimate)"
+	case estimateDirs > 0 && dirsPerSecond > 0:
+		remaining := float64(estimateDirs-counts.Dirs) / dirsPerSecond
+		eta = "~" + (time.Duration(remaining * float64(time.Second))).Round(time.Second).String()
+	case estimateDirs > 0:
+		eta = fmt.Sprintf("calculating (previous scan: %d dirs)", estimateDirs)
+	}
+	return fmt.Sprintf("scan progress root=%q dirs=%d files=%d errors=%d skipped=%d elapsed=%s dirs_per_sec=%.1f files_per_sec=%.1f ETA=%s",
+		root, counts.Dirs, counts.Files, counts.Errors, counts.Skipped, elapsed.Round(time.Second), dirsPerSecond, filesPerSecond, eta)
+}
+
+func safeTargetPath(path string) string {
+	u, err := url.Parse(path)
+	if err != nil || !strings.EqualFold(u.Scheme, "ftp") {
+		return path
+	}
+	if u.User != nil {
+		u.User = url.User("redacted")
+	}
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
 }
 
 func cmdSearch(ctx context.Context, cfg *config.Config, args []string) error {

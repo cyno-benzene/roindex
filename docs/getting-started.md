@@ -24,10 +24,14 @@ Run a **single-computer setup** with SQLite like this:
 
 ```bash
 roindex --config config.yaml --dsn sqlite:///var/lib/roindex/index.db config check
-roindex --config config.yaml scan --dry-run
-roindex --config config.yaml scan
+roindex --config config.yaml scan --dry-run --verbose
+roindex --config config.yaml scan --verbose
 roindex --config config.yaml serve --interval 1h --web-host localhost --port 8081
 ```
+
+Add `--verbose` to a one-shot scan to see the target, scan settings, live
+directory/file counts and throughput. ETA is estimated from the previous
+completed scan when one is available; it is shown as unknown for a first scan.
 
 For a **shared team setup**, point `--dsn` to PostgreSQL (a shared filing-cabinet server):
 

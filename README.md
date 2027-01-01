@@ -49,9 +49,13 @@ roindex --config /etc/roindex/config.yaml config check
 3. Run a dry-run walk, then build the initial index:
 
 ```bash
-roindex --config /etc/roindex/config.yaml scan --dry-run
-roindex --config /etc/roindex/config.yaml scan
+roindex --config /etc/roindex/config.yaml scan --dry-run --verbose
+roindex --config /etc/roindex/config.yaml scan --verbose
 ```
+
+Use `scan --verbose` to see each target and its settings, then live directory/file
+counts, throughput, elapsed time, and an ETA estimated from the last completed
+scan when available. First scans report ETA as unknown rather than guessing.
 
 4. Create an API key (shown once):
 
