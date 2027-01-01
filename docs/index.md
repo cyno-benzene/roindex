@@ -3,6 +3,7 @@
 **roindex** helps you find any file across your drives, network folders, and phone without opening those files.
 
 - [Getting Started](getting-started.md) — set up and run roindex in minutes.
+- [Install on a RHEL VM](rhel-install.md) — install a release binary as a systemd service.
 - [Benchmarks](benchmarks.md) — real speed tests from local drives, Windows partitions, and a phone.
 
 ### 1. What This Does (TL;DR)

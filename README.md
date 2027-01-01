@@ -32,6 +32,9 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o roi
 GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o roindex-linux-arm64 ./cmd/roindex
 ```
 
+To install a published static binary on a RHEL VM, see the [RHEL installation guide](docs/rhel-install.md).
+Pushing a `v*` tag builds Linux `amd64` and `arm64` release archives with SHA-256 checksums.
+
 ---
 
 ## Quick Start (SQLite, Local or Network Mount)
